@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ساعة من الغروب</title>
+  <script src="https://unpkg.com/suncalc@1.8.0/suncalc.js"></script>
+  <style>
+    body{
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      min-height:100vh;
+      margin:0;
+      background: linear-gradient(180deg,#061426,#001a33);
+      color:#fff;
+    }
+    .card{
+      background: rgba(255,255,255,0.04);
+      padding:20px;
+      border-radius:12px;
+      width:320px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
+      text-align:center;
+    }
+    h1{ margin:0 0 8px 0; font-size:20px }
+    p.lead{ margin:6px 0 16px 0; opacity:0.9 }
+    .big{
+      font-size:48px;
+      font-weight:700;
+      margin:8px 0;
+      letter-spacing:1px;
+    }
+    .small{
+      opacity:0.9;
+      font-size:14px;
+    }
+    .coords{
+      margin-top:12px;
+      display:flex;
+      gap:6px;
+      justify-content:center;
+    }
+    input[type="number"]{ width:110px; padding:6px; border-radius:6px; border:1px solid rgba(255,255,255,0.08); background:transparent; color:#fff; }
+    button{ padding:8px 12px; border-radius:8px; border:none; background:#0b84ff; color:#fff; cursor:pointer; }
+    .hint{ font-size:13px; opacity:0.85; margin-top:10px }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>الوقت من الغروب</h1>
+    <p class="lead">بداية الغروب = الساعة <strong>1</strong>. العرض يتحدّث تلقائياً.</p>
+
+    <div id="status" class="small">جلب الموقع...</div>
+    <div id="display" style="display:none">
+      <div class="big" id="nightClock">—</div>
+      <div class="small" id="details"></div>
+      <div class="hint" id="hint"></div>
+    </div>
+
+    <div style="margin-top:12px">
+      <button id="useGeo">استخدام الموقع الحالي</button>
+    </div>
+
+    <div class="coords">
+      <input id="lat" type="number" step="0.0001" placeholder="خط العرض">
+      <input id="lon" type="number" step="0.0001" placeholder="خط الطول">
+      <button id="applyCoords">تطبيق</button>
+    </div>
+
+  </div>
+
+  <script>
+    // عناصر DOM
+    const status = document.getElementById('status');
+    const display = document.getElementById('display');
+    const nightClock = document.getElementById('nightClock');
+    const details = document.getElementById('details');
+    const hint = document.getElementById('hint');
+    const useGeoBtn = document.getElementById('useGeo');
+    const applyCoordsBtn = document.getElementById('applyCoords');
+
+    let lat = null, lon = null;
+    let sunset = null, sunrise = null; // Date objects
+    let timer = null;
+
+    function formatTime(d){
+      return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+    }
+
+    function startClock(){
+      if(timer) clearInterval(timer);
+      timer = setInterval(update, 1000);
+      update();
+    }
+
+    function update(){
+      const now = new Date();
+
+      // if no sunset/sunrise available
+      if(!sunset || !sunrise){
+        status.textContent = 'لا توجد معلومات عن شروق/غروب لهذا الموقع.';
+        display.style.display = 'none';
+        return;
+      }
+
+      // case: before sunset -> countdown to sunset
+      if(now < sunset){
+        const ms = sunset - now;
+        const hh = Math.floor(ms/3600000);
+        const mm = Math.floor((ms % 3600000)/60000);
+        const ss = Math.floor((ms % 60000)/1000);
+        status.textContent = 'قبل الغروب — العد يبدأ عند الغروب';
+        display.style.display = 'block';
+        nightClock.textContent = `سيبدأ عند الغروب (${formatTime(sunset)})`;
+        details.textContent = `متبقي: ${hh}س ${mm}د ${ss}ث — ${formatTime(sunset)}`;
+        hint.textContent = '';
+        return;
+      }
+
+      // case: after sunrise -> it's day (we can compute next day's sunset)
+      if(now >= sunrise){
+        status.textContent = 'انتهى الليل (وصلنا للشروق). سيتم تحديث أوقات اليوم التالي لحظةً.';
+        display.style.display = 'block';
+        nightClock.textContent = 'نهاية الليل';
+        details.textContent = `الشروق: ${formatTime(sunrise)}`;
+        hint.textContent = 'انتظر قليلاً أو اضغط "استخدام الموقع الحالي" لتحديث الأوقات.';
+        return;
+      }
+
+      // normal night period: sunset <= now < sunrise
+      status.textContent = 'الليل جارٍ — الزمن محسوب من بداية الغروب.';
+      display.style.display = 'block';
+
+      const elapsedMs = now - sunset; // milliseconds since sunset
+      const totalMs = sunrise - sunset; // total night duration in ms
+
+      // We define "الساعة 1" at sunset, and then add elapsed hours (fractional)
+      // compute numeric value = 1 + elapsed_hours (decimal)
+      const elapsedHours = elapsedMs / 3600000; // hours as decimal
+      const value = 1 + elapsedHours; // e.g., 1.0 at sunset, 2.5 two and half hours after sunset
+
+      // For display, show "X.YYY" and also show hh:mm:ss since sunset and remaining until sunrise
+      const intPart = Math.floor(value);
+      const fracPart = value - intPart;
+      // show as H:MM:SS style relative to sunset but with base 1 label
+      // compute elapsed hh:mm:ss
+      const eH = Math.floor(elapsedHours);
+      const eM = Math.floor((elapsedHours - eH) * 60);
+      const eS = Math.floor(((elapsedHours - eH) * 60 - eM) * 60);
+
+      // Numeric representation with 2 decimals
+      const valueStr = value.toFixed(2);
+
+      nightClock.textContent = `${valueStr}`;
+      details.textContent = `من الغروب (${formatTime(sunset)}) — مضى ${eH}س ${eM}د ${eS}ث — حتى الشروق (${formatTime(sunrise)})`;
+      hint.textContent = `الساعة 1 = وقت الغروب. الآن تقريباً الساعة ${intPart} (جزء عشري معيّن).`;
+    }
+
+    // compute sunset today and sunrise next day
+    function computeTimesFor(date){
+      // use SunCalc
+      const timesToday = SunCalc.getTimes(date, lat, lon);
+      // sunset for this date:
+      const s = timesToday.sunset;
+      // sunrise for next day:
+      const nextDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()+1);
+      const timesNext = SunCalc.getTimes(nextDay, lat, lon);
+      const sr = timesNext.sunrise;
+
+      // Edge cases: polar day/night might give undefined
+      if(!s || !sr){
+        sunset = null; sunrise = null;
+        status.textContent = 'تعذر حساب وقت الشروق/الغروب للموقع (ربما منطقة قطبية).';
+        display.style.display = 'none';
+        return;
+      }
+
+      sunset = s;
+      sunrise = sr;
+
+      // If now already past sunrise, compute next day's sunset/sunrise (shift forward)
+      startClock();
+    }
+
+    function setCoordsAndCompute(newLat, newLon){
+      lat = parseFloat(newLat);
+      lon = parseFloat(newLon);
+      if(isNaN(lat) || isNaN(lon)){
+        status.textContent = 'إحداثيات غير صحيحة.';
+        return;
+      }
+      status.textContent = `استخدام إحداثيات: ${lat.toFixed(4)}, ${lon.toFixed(4)} — حساب الأوقات...`;
+      computeTimesFor(new Date());
+    }
+
+    // event handlers
+    useGeoBtn.addEventListener('click', ()=>{
+      if(!navigator.geolocation){
+        status.textContent = 'المتصفح لا يدعم الموقع الجغرافي.';
+        return;
+      }
+      status.textContent = 'جاري طلب إذن الموقع...';
+      navigator.geolocation.getCurrentPosition(pos=>{
+        setCoordsAndCompute(pos.coords.latitude, pos.coords.longitude);
+      }, err=>{
+        status.textContent = 'رفض أو خطأ في الحصول على الموقع. يمكنك إدخال الإحداثيات يدوياً.';
+      }, {enableHighAccuracy:false, timeout:8000});
+    });
+
+    applyCoordsBtn.addEventListener('click', ()=>{
+      const la = document.getElementById('lat').value;
+      const lo = document.getElementById('lon').value;
+      setCoordsAndCompute(la, lo);
+    });
+
+    // try auto geolocation at load but silently (user still must allow)
+    if(navigator.geolocation){
+      navigator.geolocation.getCurrentPosition(pos=>{
+        setCoordsAndCompute(pos.coords.latitude, pos.coords.longitude);
+      }, ()=>{
+        status.textContent = 'اضغط "استخدام الموقع الحالي" أو أدخل الإحداثيات يدوياً.';
+      }, {timeout:5000});
+    } else {
+      status.textContent = 'اضغط "استخدام الموقع الحالي" أو أدخل الإحداثيات يدوياً.';
+    }
+
+    // refresh daily at midnight to recalc sunset/sunrise for the new day
+    setInterval(()=>{
+      const now = new Date();
+      // recompute if date changed relative to sunset/sunrise boundaries
+      computeTimesFor(now);
+    }, 1000*60*30); // every 30 minutes
+  </script>
+</body>
+</html>
